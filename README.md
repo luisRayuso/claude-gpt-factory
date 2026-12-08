@@ -13,6 +13,7 @@ Un bot de Telegram que te devuelve el trabajo hecho, desde tu propio servidor. S
 [![claude code](https://img.shields.io/badge/Claude_Code-en_tu_servidor-F97316?labelColor=12161c)](#requisitos)
 [![telegram](https://img.shields.io/badge/Telegram-bot-0077D9?labelColor=12161c)](#requisitos)
 [![platform](https://img.shields.io/badge/servidor-Linux-0077D9?labelColor=12161c)](#requisitos)
+[![linkedin](https://img.shields.io/badge/LinkedIn-Seguir_en_LinkedIn-0077D9?labelColor=12161c)](https://www.linkedin.com/in/luisrayuso)
 
 Le escribes o le hablas un encargo al bot. **Claude Code lo hace en tu servidor**: un estudio con fuentes
 públicas, una presentación, un documento, un formulario o una hoja Excel.
@@ -249,3 +250,5 @@ desde la pestaña *Security* del repositorio.
 ## Licencia
 
 [MIT](LICENSE). Se entrega tal cual, sin garantía de ningún tipo.
+
+Sigue el proyecto en LinkedIn: Luis Rueda Ayuso (https://www.linkedin.com/in/luisrayuso) · Kelvyx (https://www.linkedin.com/company/kelvyx/)

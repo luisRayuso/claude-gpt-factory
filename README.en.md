@@ -13,6 +13,7 @@ A Telegram bot that hands you finished work, from your own server. No more jumpi
 [![claude code](https://img.shields.io/badge/Claude_Code-on_your_server-F97316?labelColor=12161c)](#requirements)
 [![telegram](https://img.shields.io/badge/Telegram-bot-0077D9?labelColor=12161c)](#requirements)
 [![platform](https://img.shields.io/badge/server-Linux-0077D9?labelColor=12161c)](#requirements)
+[![linkedin](https://img.shields.io/badge/LinkedIn-Follow_on_LinkedIn-0077D9?labelColor=12161c)](https://www.linkedin.com/in/luisrayuso)
 
 You write or speak a job to the bot. **Claude Code does it on your server**: a study built on public
 sources, a slide deck, a document, a form or a spreadsheet.
@@ -248,3 +249,5 @@ To start, open an issue with your idea or what you found.
 ## License
 
 [MIT](LICENSE). Provided as is, without warranty of any kind.
+
+Follow the project on LinkedIn: Luis Rueda Ayuso (https://www.linkedin.com/in/luisrayuso) · Kelvyx (https://www.linkedin.com/company/kelvyx/)
