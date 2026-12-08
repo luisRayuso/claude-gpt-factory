@@ -1,0 +1,51 @@
+# /etc/fabrica/fabrica-red.nft — Reglas de red de la Fábrica (paso C, v1.5).
+# Generado al instalar desde /etc/fabrica/redes-internas.txt (las listas 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.2/32, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 y ::1/128, ::/128, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, 100:0:0:1::/64, 2001::/23, 2001:db8::/32, 3fff::/20, 5f00::/16, fc00::/7, fe80::/10, ff00::/8). No editar a mano.
+#
+#  - fabrica (el trabajador): SOLO el proxy (127.0.0.1:3128) y el simulador de pruebas (127.0.0.1:18081).
+#  - Nadie más que fabrica puede usar el proxy.
+#  - fabricaproxy (Squid): DNS al resolvedor local, y TCP 443 a direcciones públicas que no sean
+#    del propio servidor ni de redes internas. Nada más.
+#  Todo rechazo queda anotado en el registro del sistema (prefijo fabrica-red-...), con límite.
+table inet fabrica
+delete table inet fabrica
+table inet fabrica {
+  set redes_internas_v4 {
+    type ipv4_addr; flags interval; auto-merge
+    elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.2/32, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 }
+  }
+  set redes_internas_v6 {
+    type ipv6_addr; flags interval; auto-merge
+    elements = { ::1/128, ::/128, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, 100:0:0:1::/64, 2001::/23, 2001:db8::/32, 3fff::/20, 5f00::/16, fc00::/7, fe80::/10, ff00::/8 }
+  }
+  chain salida {
+    type filter hook output priority 0; policy accept;
+
+    # --- Trabajador
+    meta skuid "fabrica" ip daddr 127.0.0.1 tcp dport { 3128, 18081 } accept
+    meta skuid "fabrica" ct state new limit rate 20/second log prefix "fabrica-red-trabajador: "
+    meta skuid "fabrica" reject
+
+    # --- Solo el trabajador usa el proxy
+    tcp dport 3128 ip daddr 127.0.0.0/8 meta skuid != "fabrica" meta skuid != "fabricaproxy" ct state new limit rate 20/second log prefix "fabrica-red-proxy-ajeno: "
+    tcp dport 3128 ip daddr 127.0.0.0/8 meta skuid != "fabrica" meta skuid != "fabricaproxy" reject
+
+    # --- Proxy (Squid)
+    # Respuestas a quien le habla (conexiones que otro abrió hacia el proxy; solo escucha en loopback)
+    meta skuid "fabricaproxy" ct direction reply accept
+    # DNS solo al resolvedor local
+    meta skuid "fabricaproxy" ip daddr 127.0.0.53 udp dport 53 accept
+    meta skuid "fabricaproxy" ip daddr 127.0.0.53 tcp dport 53 accept
+    # Nunca hacia el propio servidor (cualquier dirección suya, en este momento)
+    meta skuid "fabricaproxy" fib daddr type local ct state new limit rate 20/second log prefix "fabrica-red-proxy-local: "
+    meta skuid "fabricaproxy" fib daddr type local reject
+    # Nunca hacia redes internas
+    meta skuid "fabricaproxy" ip daddr @redes_internas_v4 ct state new limit rate 20/second log prefix "fabrica-red-proxy-interna: "
+    meta skuid "fabricaproxy" ip daddr @redes_internas_v4 reject
+    meta skuid "fabricaproxy" ip6 daddr @redes_internas_v6 ct state new limit rate 20/second log prefix "fabrica-red-proxy-interna: "
+    meta skuid "fabricaproxy" ip6 daddr @redes_internas_v6 reject
+    # Solo HTTPS a Internet
+    meta skuid "fabricaproxy" tcp dport 443 accept
+    meta skuid "fabricaproxy" ct state new limit rate 20/second log prefix "fabrica-red-proxy-otro: "
+    meta skuid "fabricaproxy" reject
+  }
+}

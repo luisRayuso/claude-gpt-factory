@@ -1,0 +1,8 @@
+[Unit]
+Description=Fábrica: borrar la copia de la clave del intento %i en cuanto ha arrancado
+After=fabrica-tarea@%i.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/rm -f /srv/codex/datos/fab-cred/%i

@@ -1,0 +1,239 @@
+#!/usr/bin/python3 -I
+"""fabrica-lanzar (root, via sudo desde el usuario fabricabot). Paso D de la Fabrica (06/12/2026).
+
+  fabrica-lanzar nuevo <perfil> <clase>               expediente por la entrada estandar.
+  fabrica-lanzar nuevo-desde <perfil> <clase> <ruta>  expediente en un fichero de
+        /mnt/nas/proyectos/FABRICA/estudios/ (lo usa el bot de la Fabrica).
+        Las dos crean el encargo, arrancan fabrica-tarea@<id> y devuelven {"id": ...} sin esperar.
+  fabrica-lanzar ver <id> [segundos]
+        Si sigue trabajando: {"estado": "en_curso", "segundos": n}. Con [segundos] (max 600)
+        espera a que termine hasta ese tiempo. Si ha terminado: cierra el encargo
+        (fabrica-limpiar) una sola vez y devuelve el resultado.
+
+Solo admite los perfiles y clases de las listas de abajo. Todo lo demas se rechaza.
+"""
+import fcntl
+import json
+import os
+import pwd
+import secrets
+import stat
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/usr/local/lib/fabrica")
+import perfiles  # noqa: E402
+
+DATOS = "/srv/codex/datos"
+PERFILES_PERMITIDOS = {"openai-sol", "openai-sol-web"}
+CLASES_PERMITIDAS = {"propio_sin_datos", "tercero_sin_datos_autorizado"}
+CERROJO = "/run/fabrica-lanzar.lock"
+ESTUDIOS = "/mnt/nas/proyectos/FABRICA/estudios/"
+TRABAJO_IA = "/srv/fabrica-obra/"  # 08/12: carpetas de trabajo del usuario fabricaia
+# 08/12 paso I: el Claude del bot solo lanza GPT si el usuario dijo SI (permiso que deja el bot) y con tope por encargo
+PERMISOS_IA = "/srv/fabrica-permisos"
+LIBRO_IA = "/var/lib/fabrica/encargos-gpt.json"
+TOPE_ENCARGO_IA = 1.50   # 1,50 $ por encargo
+MAX_LLAMADAS_IA = 3
+
+
+def salir(d, codigo=0):
+    print(json.dumps(d, ensure_ascii=False))
+    sys.exit(codigo)
+
+
+def estado_unidad(id_):
+    r = subprocess.run(["systemctl", "show", "-p", "ActiveState", "-p", "Job", f"fabrica-tarea@{id_}.service"],
+                       capture_output=True, text=True)
+    v = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
+    return v.get("ActiveState", ""), v.get("Job", "")
+
+
+LECTOR = r'''import os, stat, sys
+p = os.path.realpath(sys.argv[1])
+if not p.startswith(sys.argv[2]):
+    sys.exit(3)
+try:
+    st = os.lstat(p)
+except OSError:
+    sys.exit(4)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit(5)
+with open(p, "rb") as f:
+    sys.stdout.buffer.write(f.read(int(sys.argv[3])))
+'''
+
+
+def leer_desde(ruta):
+    """Solo ficheros normales dentro de FABRICA/estudios (sin enlaces que salgan de ahi).
+    La NAS no deja entrar a root: lo lee el usuario fabricabot y root solo recibe el texto."""
+    if not ruta.startswith("/"):
+        ruta = os.path.join(os.getcwd(), ruta)
+    quien, base = ("fabricaia", TRABAJO_IA) if ruta.startswith(TRABAJO_IA) else ("fabricabot", ESTUDIOS)
+    r = subprocess.run(["runuser", "-u", quien, "--", "/usr/bin/python3", "-I", "-c", LECTOR,
+                        ruta, base, str(perfiles.MAX_BYTES_EXPEDIENTE + 1)],
+                       capture_output=True, timeout=60)
+    if r.returncode == 3:
+        salir({"error": "el expediente tiene que estar dentro de FABRICA/estudios"}, 2)
+    if r.returncode == 4:
+        salir({"error": "no existe ese fichero"}, 2)
+    if r.returncode == 5:
+        salir({"error": "no es un fichero normal"}, 2)
+    if r.returncode != 0:
+        salir({"error": "no se pudo leer el expediente", "detalle": r.stderr.decode("utf-8", "replace")[-300:]}, 2)
+    return r.stdout
+
+
+def _coste_id(id_, concedido):
+    """Lo que cuenta una llamada ya lanzada: el coste real si se sabe; si no, la reserva; si no, lo concedido."""
+    try:
+        with open(f"{DATOS}/fab-salida/{id_}.json", encoding="utf-8") as f:
+            d = json.load(f)
+        if "coste_real" in d:
+            return float(d["coste_real"])
+        if "gasto" not in d:
+            return 0.0  # no llego a reservar: no hubo gasto
+        return float(concedido)
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        with open(f"{DATOS}/fab-trabajo/{id_}/reserva", encoding="utf-8") as f:
+            return float(f.readline())
+    except (OSError, ValueError):
+        return float(concedido)
+
+
+def autorizar_ia(ruta, id_):
+    """Permiso del usuario y tope de 1,50 $ por encargo para el Claude del bot. Devuelve lo que puede gastar."""
+    if not ruta.startswith("/"):
+        ruta = os.path.join(os.getcwd(), ruta)
+    p = os.path.realpath(ruta)
+    if not p.startswith(TRABAJO_IA):
+        salir({"error": "el Claude del bot solo puede mandar a GPT expedientes de la carpeta de su encargo"}, 2)
+    carpeta = p[len(TRABAJO_IA):].split("/", 1)[0]
+    if not carpeta or carpeta.startswith(("_", ".")):
+        salir({"error": "carpeta de encargo no valida"}, 2)
+    try:
+        sd = os.lstat(PERMISOS_IA)
+        sp = os.lstat(f"{PERMISOS_IA}/{carpeta}")
+    except OSError:
+        salir({"error": "El usuario no ha dicho SI a GPT en este encargo: no se lanza"}, 2)
+    bot = pwd.getpwnam("fabricabot").pw_uid
+    if (not stat.S_ISDIR(sd.st_mode) or sd.st_uid != bot or sd.st_mode & 0o077
+            or not stat.S_ISREG(sp.st_mode) or sp.st_uid != bot):
+        salir({"error": "el permiso de GPT de este encargo no es valido: no se lanza"}, 2)
+    clave = f"{carpeta}@{sp.st_mtime_ns}"
+    with open(CERROJO, "w") as c:
+        fcntl.flock(c, fcntl.LOCK_EX)
+        try:
+            with open(LIBRO_IA, encoding="utf-8") as f:
+                libro = json.load(f)
+            if not isinstance(libro, dict):
+                libro = {}
+        except (OSError, ValueError):
+            libro = {}
+        llamadas = libro.setdefault(clave, {})
+        if len(llamadas) >= MAX_LLAMADAS_IA:
+            salir({"error": f"este encargo ya ha lanzado {len(llamadas)} veces a GPT: no se lanza mas"}, 2)
+        usado = sum(_coste_id(i, v) for i, v in llamadas.items())
+        queda = round(TOPE_ENCARGO_IA - usado, 6)
+        if queda < 0.01:
+            salir({"error": f"este encargo ya ha usado {usado:.2f} $ de GPT (tope {TOPE_ENCARGO_IA:.2f} $): no se lanza"}, 2)
+        llamadas[id_] = queda
+        tmp = LIBRO_IA + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(libro, f, ensure_ascii=False)
+        os.replace(tmp, LIBRO_IA)
+    return queda
+
+
+def nuevo(perfil, clase, exp, ruta_ia=None):
+    if perfil not in PERFILES_PERMITIDOS:
+        salir({"error": f"perfil no permitido: {perfil}"}, 2)
+    if clase not in CLASES_PERMITIDAS:
+        salir({"error": f"clase no permitida: {clase}"}, 2)
+    try:
+        perfiles.perfil_valido(perfil, perfiles.cargar_config(), clase)
+    except perfiles.ErrorPerfil as e:
+        salir({"error": str(e)}, 2)
+    if not exp.strip():
+        salir({"error": "el expediente esta vacio"}, 2)
+    if len(exp) > perfiles.MAX_BYTES_EXPEDIENTE:
+        salir({"error": f"el expediente pasa de {perfiles.MAX_BYTES_EXPEDIENTE} bytes"}, 2)
+    try:
+        exp.decode("utf-8")
+    except UnicodeDecodeError:
+        salir({"error": "el expediente no es texto UTF-8"}, 2)
+    id_ = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4)
+    enc = {"perfil": perfil, "clase": clase}
+    if ruta_ia is not None:
+        enc["tope_encargo"] = autorizar_ia(ruta_ia, id_)
+    tr = f"{DATOS}/fab-trabajo/{id_}"
+    os.makedirs(tr, mode=0o700)
+    for nombre, contenido in (("expediente.md", exp),
+                              ("encargo.json", json.dumps(enc).encode())):
+        fd = os.open(f"{tr}/{nombre}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(contenido)
+    subprocess.run(["systemctl", "start", f"fabrica-tarea@{id_}.service"],
+                   capture_output=True, text=True, timeout=120)
+    salir({"id": id_})
+
+
+def ver(id_, espera=0):
+    if not perfiles.RE_ID.match(id_ or ""):
+        salir({"error": "identificador no valido"}, 2)
+    salida = f"{DATOS}/fab-salida/{id_}.json"
+    limite = time.time() + max(0, min(espera, 600))
+    while True:
+        with open(CERROJO, "w") as c:
+            fcntl.flock(c, fcntl.LOCK_EX)
+            if not os.path.exists(salida):
+                tr = f"{DATOS}/fab-trabajo/{id_}"
+                if not os.path.isdir(tr):
+                    salir({"id": id_, "estado": "desconocido", "motivo": "no existe ese encargo"})
+                activo, job = estado_unidad(id_)
+                if job or activo in ("active", "activating", "deactivating", "reloading"):
+                    if time.time() < limite:
+                        fcntl.flock(c, fcntl.LOCK_UN)
+                        time.sleep(10)
+                        continue
+                    salir({"id": id_, "estado": "en_curso", "segundos": int(time.time() - os.stat(tr).st_mtime)})
+                subprocess.run(["/usr/local/sbin/fabrica-limpiar", id_], capture_output=True, text=True, timeout=120)
+            try:
+                with open(salida, encoding="utf-8") as f:
+                    d = json.load(f)
+            except (OSError, ValueError):
+                salir({"id": id_, "estado": "fallido", "motivo": "no se pudo leer el resultado"})
+        salir(d)
+
+
+def main():
+    a = sys.argv[1:]
+    ia = os.environ.get("SUDO_USER") == "fabricaia"  # lo pone sudo; el que llama no lo puede cambiar
+    if ia and a[:1] == ["nuevo"]:
+        salir({"error": "el Claude del bot solo puede lanzar GPT con nuevo-desde"}, 2)
+    if len(a) == 3 and a[0] == "nuevo":
+        nuevo(a[1], a[2], sys.stdin.buffer.read(perfiles.MAX_BYTES_EXPEDIENTE + 1))
+    elif len(a) == 4 and a[0] == "nuevo-desde":
+        nuevo(a[1], a[2], leer_desde(a[3]), a[3] if ia else None)
+    elif len(a) == 1 and a[0] == "gasto":
+        r = subprocess.run(["/usr/local/sbin/fabrica-gasto", "estado"], capture_output=True, text=True, timeout=30)
+        try:
+            d = json.loads(r.stdout)
+        except ValueError:
+            salir({"error": "no se pudo leer la libreta de gasto"}, 1)
+        salir({k: d.get(k) for k in ("mes", "gastado", "reservado", "tope", "aviso", "bloqueado")})
+    elif len(a) in (2, 3) and a[0] == "ver":
+        try:
+            espera = int(a[2]) if len(a) == 3 else 0
+        except ValueError:
+            espera = 0
+        ver(a[1], espera)
+    salir({"error": "uso: fabrica-lanzar nuevo <perfil> <clase> | nuevo-desde <perfil> <clase> <ruta> | ver <id> [segundos] | gasto"}, 2)
+
+
+if __name__ == "__main__":
+    main()

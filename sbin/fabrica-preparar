@@ -1,0 +1,134 @@
+#!/usr/bin/python3 -I
+"""fabrica-preparar <id>   (root; lo ejecuta la unidad fabrica-preparar@<id>, de la que depende
+fabrica-tarea@<id>: systemd la arranca antes que al trabajador). Si algo no cuadra, no arranca.
+
+Entrada (la deja quien lanza el intento, root):
+  /srv/codex/datos/fab-trabajo/<id>/expediente.md
+  /srv/codex/datos/fab-trabajo/<id>/encargo.json   {"perfil": "...", "clase": "..."}
+Deja:
+  /srv/codex/datos/fab-home/<id>/peticion.json     para el trabajador (usuario fabrica)
+  /srv/codex/datos/fab-cred/<id>                   la clave, solo root; systemd la entrega y se borra
+  y una reserva en la libreta de gasto.
+Si falla, deja el motivo en /srv/codex/datos/fab-trabajo/<id>/motivo
+"""
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/local/lib/fabrica")
+import perfiles  # noqa: E402
+
+DATOS = "/srv/codex/datos"
+CREDENCIALES = "/etc/fabrica/credenciales"
+
+
+def no(id_, motivo):
+    if id_:
+        try:
+            with open(f"{DATOS}/fab-trabajo/{id_}/motivo", "w", encoding="utf-8") as f:
+                f.write(motivo + "\n")
+        except OSError:
+            pass
+    sys.stderr.write(f"fabrica-preparar: {motivo}\n")
+    sys.exit(1)
+
+
+def main():
+    id_ = sys.argv[1] if len(sys.argv) == 2 else ""
+    if not perfiles.RE_ID.match(id_):
+        no("", "identificador no válido")
+    tr = f"{DATOS}/fab-trabajo/{id_}"
+
+    # 1. Memoria sin swap
+    opciones = subprocess.run(["findmnt", "-no", "OPTIONS", DATOS], capture_output=True, text=True).stdout
+    if "noswap" not in opciones.strip().split(","):
+        no(id_, f"{DATOS} sin noswap")
+    with open("/proc/swaps") as f:
+        if len(f.read().strip().splitlines()) > 1:
+            no(id_, "hay swap activa")
+
+    # 2. Encargo y perfil
+    try:
+        with open(f"{tr}/encargo.json", encoding="utf-8") as f:
+            enc = json.load(f)
+        tam = os.path.getsize(f"{tr}/expediente.md")
+    except (OSError, ValueError) as e:
+        no(id_, f"falta o es ilegible el encargo o el expediente: {type(e).__name__}")
+    clase = enc.get("clase")
+    if clase not in perfiles.CLASES:
+        no(id_, "documento sin clase válida")          # tercera llave: sin clase no hay envío
+    if clase in perfiles.CLASES_QUE_NUNCA_SALEN:
+        no(id_, f"la clase '{clase}' nunca sale hacia un proveedor externo")
+    try:
+        cfg = perfiles.cargar_config()
+        p = perfiles.perfil_valido(enc.get("perfil"), cfg, clase=clase)
+    except perfiles.ErrorPerfil as e:
+        no(id_, str(e))
+    if tam > perfiles.MAX_BYTES_EXPEDIENTE or tam == 0:
+        no(id_, "expediente vacío o demasiado grande")
+
+    # 3. Clave: en el paso B solo se admiten claves ficticias
+    ruta_clave = f"{CREDENCIALES}/{p['credencial']}"
+    try:
+        st = os.stat(ruta_clave)
+        with open(ruta_clave, encoding="utf-8") as f:
+            clave = f.read().strip()
+    except OSError:
+        no(id_, f"no existe la credencial '{p['credencial']}'")
+    if st.st_uid != 0 or st.st_mode & 0o077:
+        no(id_, "la credencial no es solo de root (permisos)")
+    if cfg.get("solo_claves_ficticias", True) and not clave.startswith("FICTICIO-"):
+        no(id_, "hay una clave real y esta fase solo admite claves ficticias")
+
+    # 4. Reserva de gasto (atómica). Sin reserva no hay llamada.
+    tok = perfiles.estimar_tokens(b"x" * tam) + 200          # +200 por las instrucciones fijas
+    if tok > p["max_entrada_tokens"]:
+        no(id_, "el expediente supera el máximo de entrada del perfil")
+    importe = perfiles.coste_maximo(p, tok)
+    importe = max(round(importe + 0.0000005, 6), 0.000001)
+    # 08/12 paso I: lo que le queda al encargo (lo pone fabrica-lanzar cuando lanza el Claude del bot)
+    tope_enc = enc.get("tope_encargo")
+    if tope_enc is not None:
+        try:
+            tope_enc = float(tope_enc)
+        except (TypeError, ValueError):
+            no(id_, "tope del encargo no valido")
+        if importe > tope_enc + 1e-9:
+            no(id_, f"gasto no autorizado: esta llamada puede costar hasta {importe:.2f} $ y al encargo le quedan {tope_enc:.2f} $")
+    r = subprocess.run(["/usr/local/sbin/fabrica-gasto", "reservar", id_, f"{importe:.6f}"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        try:
+            motivo = json.loads(r.stdout).get("error", "sin detalle")
+        except ValueError:
+            motivo = "libreta de gasto no disponible"
+        no(id_, f"gasto no autorizado: {motivo}")
+    # Se anota en cuanto existe la reserva, para que fabrica-limpiar la cierre pase lo que pase
+    with open(f"{tr}/reserva", "w") as f:
+        f.write(f"{importe:.6f}\n{enc['perfil']}\n")
+
+    # 5. Carpeta del intento y petición para el trabajador
+    fab = pwd.getpwnam("fabrica")
+    home = f"{DATOS}/fab-home/{id_}"
+    shutil.rmtree(home, ignore_errors=True)
+    os.makedirs(home, mode=0o700)
+    os.chown(home, fab.pw_uid, fab.pw_gid)
+    peticion = {"id": id_, "perfil": enc["perfil"], "importe_reservado": importe}
+    with open(f"{home}/peticion.json", "w", encoding="utf-8") as f:
+        json.dump(peticion, f)
+    os.chown(f"{home}/peticion.json", fab.pw_uid, fab.pw_gid)
+    os.chmod(f"{home}/peticion.json", 0o400)
+
+    # 6. Clave del intento (solo root; systemd la entrega al trabajador y fabrica-borrarcred la borra)
+    viejo = os.umask(0o077)
+    with open(f"{DATOS}/fab-cred/{id_}", "w", encoding="utf-8") as f:
+        f.write(clave)
+    os.umask(viejo)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

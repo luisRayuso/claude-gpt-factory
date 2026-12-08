@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""apify-consultar (root, via sudo desde el usuario fabricabot). 06/12/2026.
+Lee datos PUBLICOS de redes y de Google Maps con Apify, para la Fabrica y cualquier estudio.
+La clave de Apify esta en /etc/apify/token (solo root): el que llama nunca la ve.
+
+  apify-consultar instagram USUARIO [USUARIO...]        perfil: seguidores, publicaciones, bio
+  apify-consultar instagram-posts USUARIO [N]           ultimas N publicaciones (me gusta, comentarios, vistas)
+  apify-consultar tiktok USUARIO [N]                    perfil + ultimos N videos
+  apify-consultar facebook URL_PAGINA [URL...]          pagina: seguidores, me gusta, datos
+  apify-consultar facebook-posts URL_PAGINA [N]         ultimas N publicaciones de la pagina
+  apify-consultar maps "BUSQUEDA" [N]                   fichas de Google Maps (nota, resenas, direccion)
+  apify-consultar gasto                                 gasto de Apify este mes
+
+N maximo 50. Hasta 10 usuarios o paginas por llamada. Tope de 0,50 $ por llamada.
+Devuelve JSON por la salida estandar.
+"""
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+TOKEN_FICHERO = "/etc/apify/token"
+API = "https://api.apify.com/v2"
+TOPE_USD_LLAMADA = 0.50
+MAX_N = 50
+MAX_SALIDA = 3_000_000
+
+RE_USUARIO = re.compile(r"^@?[A-Za-z0-9._-]{1,60}$")
+RE_FB = re.compile(r"^https://(www\.|m\.|es-es\.)?facebook\.com/[A-Za-z0-9._%/?=&-]{1,200}$")
+
+
+def salir(d, codigo=0):
+    t = json.dumps(d, ensure_ascii=False)
+    if len(t) > MAX_SALIDA:
+        t = json.dumps({"aviso": f"resultado recortado: pasaba de {MAX_SALIDA} caracteres",
+                        "parcial": t[:MAX_SALIDA]}, ensure_ascii=False)
+    print(t)
+    sys.exit(codigo)
+
+
+def token():
+    try:
+        with open(TOKEN_FICHERO) as f:
+            t = f.read().strip()
+    except OSError:
+        salir({"error": "no hay clave de Apify instalada"}, 2)
+    if not t:
+        salir({"error": "la clave de Apify esta vacia"}, 2)
+    return t
+
+
+def llamar(metodo, ruta, cuerpo=None, params=None, espera=330):
+    url = API + ruta + ("?" + urllib.parse.urlencode(params) if params else "")
+    datos = json.dumps(cuerpo).encode() if cuerpo is not None else None
+    req = urllib.request.Request(url, data=datos, method=metodo,
+                                 headers={"Authorization": f"Bearer {token()}",
+                                          "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=espera) as r:
+            return json.loads(r.read().decode("utf-8", "replace") or "null")
+    except urllib.error.HTTPError as e:
+        cuerpo_err = e.read().decode("utf-8", "replace")[:600]
+        salir({"error": f"Apify respondio {e.code}", "detalle": cuerpo_err}, 1)
+    except Exception as e:
+        salir({"error": f"no se pudo hablar con Apify: {type(e).__name__}"}, 1)
+
+
+def actor(nombre, entrada, n):
+    params = {"timeout": 300, "maxItems": n, "maxTotalChargeUsd": TOPE_USD_LLAMADA, "format": "json", "clean": "true"}
+    items = llamar("POST", f"/acts/{nombre.replace('/', '~')}/run-sync-get-dataset-items", entrada, params)
+    salir({"actor": nombre, "resultados": items if isinstance(items, list) else [items]})
+
+
+def numero(txt, defecto):
+    try:
+        n = int(txt)
+    except (TypeError, ValueError):
+        return defecto
+    return max(1, min(n, MAX_N))
+
+
+def usuarios(lista):
+    if not lista or len(lista) > 10:
+        salir({"error": "hace falta de 1 a 10 usuarios"}, 2)
+    for u in lista:
+        if not RE_USUARIO.match(u):
+            salir({"error": f"usuario no valido: {u}"}, 2)
+    return [u.lstrip("@") for u in lista]
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        salir({"error": __doc__}, 2)
+    orden, resto = a[0], a[1:]
+    if orden == "instagram":
+        us = usuarios(resto)
+        actor("apify/instagram-profile-scraper", {"usernames": us}, len(us))
+    elif orden == "instagram-posts":
+        us = usuarios(resto[:1])
+        n = numero(resto[1] if len(resto) > 1 else None, 12)
+        actor("apify/instagram-scraper", {"directUrls": [f"https://www.instagram.com/{us[0]}/"],
+                                          "resultsType": "posts", "resultsLimit": n}, n)
+    elif orden == "tiktok":
+        us = usuarios(resto[:1])
+        n = numero(resto[1] if len(resto) > 1 else None, 12)
+        actor("clockworks/tiktok-scraper", {"profiles": us, "resultsPerPage": n}, n)
+    elif orden in ("facebook", "facebook-posts"):
+        urls = resto if orden == "facebook" else resto[:1]
+        if not urls or len(urls) > 10 or not all(RE_FB.match(u) for u in urls):
+            salir({"error": "hace falta de 1 a 10 direcciones https://www.facebook.com/..."}, 2)
+        if orden == "facebook":
+            actor("apify/facebook-pages-scraper", {"startUrls": [{"url": u} for u in urls]}, len(urls))
+        n = numero(resto[1] if len(resto) > 1 else None, 12)
+        actor("apify/facebook-posts-scraper", {"startUrls": [{"url": urls[0]}], "resultsLimit": n}, n)
+    elif orden == "maps":
+        if not resto or not (1 <= len(resto[0]) <= 120) or any(ord(c) < 32 for c in resto[0]):
+            salir({"error": "hace falta una busqueda de 1 a 120 caracteres"}, 2)
+        n = numero(resto[1] if len(resto) > 1 else None, 20)
+        actor("compass/crawler-google-places", {"searchStringsArray": [resto[0]], "maxCrawledPlacesPerSearch": n,
+                                                "language": "es"}, n)
+    elif orden == "comprobar":
+        d = llamar("GET", "/users/me") or {}
+        salir({"ok": True, "usuario": (d.get("data") or {}).get("username")})
+    elif orden == "gasto":
+        d = llamar("GET", "/users/me/limits") or {}
+        dd = d.get("data") or {}
+        salir({"usado_este_mes_usd": (dd.get("current") or {}).get("monthlyUsageUsd"),
+               "limite_mes_usd": (dd.get("limits") or {}).get("maxMonthlyUsageUsd"),
+               "ciclo": dd.get("monthlyUsageCycle")})
+    salir({"error": f"orden desconocida: {orden}. " + __doc__}, 2)
+
+
+if __name__ == "__main__":
+    main()

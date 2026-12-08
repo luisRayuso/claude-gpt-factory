@@ -1,0 +1,9 @@
+[Unit]
+Description=Fábrica: preparar el intento %i (perfil, reserva de gasto y clave)
+Requires=srv-codex-datos.mount
+After=srv-codex-datos.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/fabrica-preparar %i

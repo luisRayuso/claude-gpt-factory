@@ -1,0 +1,21 @@
+[Unit]
+Description=Fabrica: bot de Telegram (Telegram)
+After=network-online.target nas-fabrica.service
+Wants=network-online.target nas-fabrica.service
+
+[Service]
+Type=simple
+User=fabricabot
+Group=fabricabot
+Slice=fabrica.slice
+WorkingDirectory=/home/fabricabot/fabrica-bot
+Environment=HOME=/home/fabricabot
+Environment=TZ=Europe/Madrid
+Environment=PATH=/home/fabricabot/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 -u /home/fabricabot/fabrica-bot/bot.py
+Restart=on-failure
+RestartSec=10
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

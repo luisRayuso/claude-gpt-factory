@@ -1,0 +1,6 @@
+[Unit]
+Description=Fábrica: limpiar el intento %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/fabrica-limpiar %i

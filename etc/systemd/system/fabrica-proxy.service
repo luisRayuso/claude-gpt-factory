@@ -1,0 +1,41 @@
+# Proxy de salida de la Fábrica (Squid). Arquitectura multimodelo v1.5, paso C.
+[Unit]
+Description=Fábrica: proxy de salida (Squid, solo CONNECT a api.openai.com)
+Requires=fabrica-red.service
+After=fabrica-red.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fabricaproxy
+Group=fabricaproxy
+ExecStartPre=/usr/sbin/squid -k parse -f /etc/squid/fabrica.conf
+ExecStart=/usr/sbin/squid -N -f /etc/squid/fabrica.conf
+ExecReload=/usr/sbin/squid -k reconfigure -f /etc/squid/fabrica.conf
+RuntimeDirectory=squid
+RuntimeDirectoryMode=0750
+LogsDirectory=squid
+LogsDirectoryMode=0750
+UMask=0027
+LimitCORE=0
+# Memoria: valores PROVISIONALES, se fijan tras medir
+MemoryHigh=96M
+MemoryMax=128M
+TasksMax=64
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

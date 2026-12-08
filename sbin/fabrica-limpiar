@@ -1,0 +1,155 @@
+#!/usr/bin/python3 -I
+"""fabrica-limpiar <id>   (root; lo ejecuta la unidad fabrica-limpiar@<id> cuando el intento ha
+terminado, o quien lanza el intento). Para lo que quede, revisa la salida por si se escapa la
+clave, cierra la reserva de gasto con el consumo real y borra todo lo del intento.
+
+Deja el resultado en /srv/codex/datos/fab-salida/<id>.json (solo root en el paso B).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, "/usr/local/lib/fabrica")
+import perfiles  # noqa: E402
+
+DATOS = "/srv/codex/datos"
+VIGILANCIA = "/etc/fabrica/vigilancia.conf"
+
+
+def systemctl(*a):
+    subprocess.run(["systemctl", *a], capture_output=True, text=True)
+
+
+def gasto(*a):
+    r = subprocess.run(["/usr/local/sbin/fabrica-gasto", *a], capture_output=True, text=True)
+    try:
+        return r.returncode, json.loads(r.stdout)
+    except ValueError:
+        return r.returncode, {}
+
+
+def vigilancia():
+    lit, rx = [], []
+    try:
+        with open(VIGILANCIA, encoding="utf-8") as f:
+            for linea in f:
+                linea = linea.rstrip("\n")
+                if linea.startswith("literal:") and len(linea) > 8:
+                    lit.append(linea[8:])
+                elif linea.startswith("regex:") and len(linea) > 6:
+                    rx.append(re.compile(linea[6:]))
+    except OSError:
+        pass
+    return lit, rx
+
+
+def main():
+    id_ = sys.argv[1] if len(sys.argv) == 2 else ""
+    if not perfiles.RE_ID.match(id_):
+        sys.stderr.write("fabrica-limpiar: identificador no válido\n")
+        sys.exit(1)
+    systemctl("stop", f"fabrica-tarea@{id_}.service")
+    resultado_unidad = subprocess.run(["systemctl", "show", "-p", "Result", "--value", f"fabrica-tarea@{id_}.service"],
+                                      capture_output=True, text=True).stdout.strip()
+    systemctl("stop", f"fabrica-borrarcred@{id_}.service", f"fabrica-preparar@{id_}.service")
+    systemctl("reset-failed", f"fabrica-tarea@{id_}.service", f"fabrica-preparar@{id_}.service",
+              f"fabrica-borrarcred@{id_}.service")
+
+    tr = f"{DATOS}/fab-trabajo/{id_}"
+    reserva = None
+    try:
+        with open(f"{tr}/reserva") as f:
+            importe, perfil_nombre = f.read().split("\n")[:2]
+        reserva = float(importe)
+    except (OSError, ValueError):
+        perfil_nombre = None
+    motivo_preparar = None
+    try:
+        with open(f"{tr}/motivo", encoding="utf-8") as f:
+            motivo_preparar = f.read().strip()
+    except OSError:
+        pass
+
+    crudo, err = "", ""
+    for ext in ("json", "err"):
+        try:
+            with open(f"{DATOS}/fab-crudo/{id_}.{ext}", encoding="utf-8", errors="replace") as f:
+                if ext == "json":
+                    crudo = f.read()
+                else:
+                    err = f.read()
+        except OSError:
+            pass
+
+    # 1. Vigilancia sobre TODO lo que salió, antes de interpretar nada
+    lit, rx = vigilancia()
+    comprometido = None
+    for x in lit:
+        if x and (x in crudo or x in err):
+            comprometido = "aparece un valor vigilado (literal)"
+    for r in rx:
+        if not comprometido and (r.search(crudo) or r.search(err)):
+            comprometido = "aparece una cadena con formato vigilado"
+
+    salida = {"id": id_, "resultado_unidad": resultado_unidad}
+    try:
+        res = json.loads(crudo.strip().splitlines()[-1]) if crudo.strip() else None
+    except ValueError:
+        res = None
+
+    # 2. Gasto
+    cierre = None
+    if reserva is not None:
+        if res is None and motivo_preparar:
+            # fabrica-preparar falló después de reservar: el trabajador nunca arrancó
+            cierre = gasto("liberar", id_)
+        elif res is None:
+            # El trabajador no dejó resultado (murió, se agotó el tiempo...). No se sabe si llamó.
+            cierre = gasto("cerrar", id_, "desconocido")
+        elif res.get("uso"):
+            try:
+                p = perfiles.perfil_valido(perfil_nombre, perfiles.cargar_config())
+                real = perfiles.coste_real(p, res["uso"])
+                cierre = gasto("cerrar", id_, f"{real:.6f}")
+                salida["coste_real"] = round(real, 6)
+            except (perfiles.ErrorPerfil, KeyError, TypeError):
+                cierre = gasto("cerrar", id_, "desconocido")
+        elif res.get("uso_desconocido"):
+            cierre = gasto("cerrar", id_, "desconocido")
+        else:
+            # Bloqueado antes de llamar, o el proveedor rechazó la petición: no hubo consumo
+            cierre = gasto("liberar", id_)
+        salida["gasto"] = cierre[1]
+
+    # 3. Resultado
+    if comprometido:
+        salida.update(estado="comprometido", motivo=comprometido + ". No se entrega nada. Revocar la clave si era real.")
+    elif motivo_preparar and res is None:
+        salida.update(estado="bloqueado", motivo=motivo_preparar)
+    elif res is None:
+        salida.update(estado="fallido", motivo=f"el trabajador no dejó resultado ({resultado_unidad}). {err[-300:]}".strip())
+    else:
+        salida.update({k: v for k, v in res.items()
+                       if k in ("estado", "motivo", "texto", "uso", "modelo", "perfil", "estimado", "fuentes")})
+
+    # 4. Borrar todo lo del intento
+    shutil.rmtree(f"{DATOS}/fab-home/{id_}", ignore_errors=True)
+    shutil.rmtree(tr, ignore_errors=True)
+    for f in (f"{DATOS}/fab-cred/{id_}", f"{DATOS}/fab-crudo/{id_}.json", f"{DATOS}/fab-crudo/{id_}.err"):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    tmp = f"{DATOS}/fab-salida/{id_}.json.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(salida, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, f"{DATOS}/fab-salida/{id_}.json")
+    print(json.dumps({"estado": salida.get("estado")}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

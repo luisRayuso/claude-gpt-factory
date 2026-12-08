@@ -1,0 +1,9 @@
+# Nunca al repositorio
+bot/config.json
+*.txt.clave
+telegram.txt
+groq.txt
+.fabrica-llave
+estado.json
+avisos.log
+__pycache__/

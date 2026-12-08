@@ -1,0 +1,31 @@
+# Salida limitada de los usuarios de la Fabrica (no afecta a root ni a otros servicios).
+# Pon los numeros de usuario de fabricabot, fabricarc (si lo usas), fabricaia y fabricapdf, y la IP y el puerto de tu NAS.
+define UID_BOT = 60001
+define UID_RC = 60002
+define UID_IA = 60003
+define UID_PDF = 60004
+define NAS_IP = 192.0.2.10
+table inet fabrica_salida
+delete table inet fabrica_salida
+table inet fabrica_salida {
+  set privadas4 { type ipv4_addr; flags interval; elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } }
+  set privadas6 { type ipv6_addr; flags interval; elements = { fc00::/7, fe80::/10, ff00::/8 } }
+  chain salida {
+    type filter hook output priority 10; policy accept;
+    meta skuid { $UID_BOT, $UID_RC, $UID_IA, $UID_PDF } jump limitar
+  }
+  chain limitar {
+    ct state established,related accept
+    meta skuid $UID_PDF counter reject
+    fib daddr type local jump propio
+    meta skuid $UID_BOT ip daddr $NAS_IP tcp dport 22 accept
+    ip daddr @privadas4 counter reject
+    ip6 daddr @privadas6 counter reject
+    tcp dport { 80, 443 } accept
+    counter reject
+  }
+  chain propio {
+    ip daddr { 127.0.0.53, 127.0.0.54 } meta l4proto { tcp, udp } th dport 53 accept
+    counter reject
+  }
+}

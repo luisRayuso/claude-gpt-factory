@@ -1,0 +1,35 @@
+#!/opt/fabrica-venv/bin/python -I
+"""html2pdf (08/12/2026, paso I de seguridad de la Fabrica).
+Lo lanza md2pdf.py (usuario del bot) asi:  sudo -n -u fabricapdf /usr/local/lib/fabrica-pdf/html2pdf < pagina.html > informe.pdf
+Chromium trabaja con el usuario fabricapdf, que no tiene claves ni red, con JavaScript apagado y todas
+las peticiones cortadas (solo data: y about:). Lee la pagina por la entrada y deja el PDF en la salida."""
+import os
+import pwd
+import shutil
+import sys
+import tempfile
+
+MAX_PAGINA = 20_000_000
+
+if pwd.getpwuid(os.getuid()).pw_name != "fabricapdf":
+    sys.exit("html2pdf: solo como fabricapdf")
+os.umask(0o077)
+pagina = sys.stdin.buffer.read(MAX_PAGINA + 1)
+if not pagina or len(pagina) > MAX_PAGINA:
+    sys.exit("html2pdf: pagina vacia o demasiado grande")
+tmp = tempfile.mkdtemp(prefix="html2pdf-")
+os.environ.update(HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp, PLAYWRIGHT_BROWSERS_PATH="/opt/pw-browsers")
+try:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        nav = p.chromium.launch()
+        ctx = nav.new_context(java_script_enabled=False, offline=True)
+        ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("data:", "about:")) else r.abort())
+        hoja = ctx.new_page()
+        hoja.set_content(pagina.decode("utf-8", "replace"), wait_until="load")
+        pdf = hoja.pdf(format="A4", print_background=True,
+                       margin={"top": "18mm", "bottom": "18mm", "left": "16mm", "right": "16mm"})
+        nav.close()
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+sys.stdout.buffer.write(pdf)

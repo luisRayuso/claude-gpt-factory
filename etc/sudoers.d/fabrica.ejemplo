@@ -1,0 +1,6 @@
+# /etc/sudoers.d/fabrica-ia (instalar con visudo -cf antes)
+fabricabot ALL=(fabricaia) NOPASSWD: /usr/local/bin/fabrica-ia-claude, /usr/bin/pkill -TERM -u fabricaia, /usr/bin/pkill -KILL -u fabricaia
+fabricaia ALL=(root) NOPASSWD: /usr/local/sbin/fabrica-lanzar, /usr/local/sbin/apify-consultar
+
+# /etc/sudoers.d/fabrica-pdf
+fabricabot ALL=(fabricapdf) NOPASSWD: /usr/local/lib/fabrica-pdf/html2pdf ""

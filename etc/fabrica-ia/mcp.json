@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ine": {"type": "stdio", "command": "/home/fabricabot/ine-mcp/.venv/bin/ine-mcp", "args": []},
+    "radar": {"type": "stdio", "command": "/usr/bin/env", "args": ["MCP_LOGS_DIR=/home/fabricaia/radar-logs", "/home/fabricabot/radar-mcp/.venv/bin/public-radar", "--stdio"]},
+    "boe": {"type": "stdio", "command": "/opt/node-v24.23.0-linux-x64/bin/node", "args": ["/home/fabricabot/spain-ai-kit/mcp/boe/dist/index.js"]},
+    "catastro": {"type": "stdio", "command": "/opt/node-v24.23.0-linux-x64/bin/node", "args": ["/home/fabricabot/spain-ai-kit/mcp/catastro/dist/index.js"]}
+  }
+}

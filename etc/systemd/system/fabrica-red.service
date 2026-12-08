@@ -1,0 +1,13 @@
+[Unit]
+Description=Fábrica: reglas de red del usuario fabrica (solo el simulador local)
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/fabrica/fabrica-red.nft
+ExecStop=/usr/sbin/nft delete table inet fabrica
+
+[Install]
+WantedBy=multi-user.target

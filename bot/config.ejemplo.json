@@ -1,0 +1,21 @@
+{
+  "chat_id": 123456789,
+  "carpeta_nas": "/mnt/nas/proyectos",
+  "logos": [
+    {
+      "nombre": "solo la marca principal",
+      "palabras": [
+        "principal",
+        "solo la marca"
+      ],
+      "instruccion": "Usa solo el logo principal de marca/ a la izquierda de la cabecera."
+    },
+    {
+      "nombre": "marca principal + producto",
+      "palabras": [
+        "producto"
+      ],
+      "instruccion": "Logo principal a la izquierda y, a la derecha y mas pequeno, el del producto (carpeta marca/producto)."
+    }
+  ]
+}

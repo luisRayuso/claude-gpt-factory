@@ -1,0 +1,11 @@
+[Unit]
+Description=Fabrica (topes para no molestar a otros servicios del servidor)
+
+[Slice]
+MemoryHigh=3G
+MemoryMax=3584M
+MemorySwapMax=0
+CPUQuota=150%
+CPUWeight=50
+IOWeight=50
+TasksMax=2048

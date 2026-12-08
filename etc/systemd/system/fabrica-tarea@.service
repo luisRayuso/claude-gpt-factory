@@ -1,0 +1,63 @@
+# Un intento del trabajador GPT de la Fábrica. %i = identificador (AAAAMMDD-HHMMSS-xxxxxxxx).
+# Arquitectura multimodelo v1.5, paso B (solo claves ficticias y proveedor simulado).
+[Unit]
+Description=Fábrica: intento del trabajador GPT %i
+Requires=srv-codex-datos.mount fabrica-red.service fabrica-preparar@%i.service
+After=srv-codex-datos.mount fabrica-red.service fabrica-preparar@%i.service
+# Borra la copia de la clave en cuanto el trabajador ha arrancado (va DESPUÉS de esta)
+Wants=fabrica-borrarcred@%i.service
+
+[Service]
+Type=exec
+User=fabrica
+Group=fabrica
+# Dentro de la unidad SOLO se ejecuta el trabajador: ni ExecStartPre ni ExecStartPost.
+ExecStart=/usr/bin/python3 -I /usr/local/lib/fabrica/trabajador.py
+# La clave no va en variables de entorno: systemd la entrega en una carpeta privada del proceso
+LoadCredential=clave:/srv/codex/datos/fab-cred/%i
+Environment=FABRICA_ID=%i
+Environment=HOME=/srv/codex/datos/fab-home/%i
+WorkingDirectory=/srv/codex/datos/fab-home/%i
+StandardInput=file:/srv/codex/datos/fab-trabajo/%i/expediente.md
+StandardOutput=file:/srv/codex/datos/fab-crudo/%i.json
+StandardError=file:/srv/codex/datos/fab-crudo/%i.err
+RuntimeMaxSec=900
+KillMode=control-group
+TimeoutStopSec=20
+LimitCORE=0
+# Recursos: valores PROVISIONALES, se fijan tras medir
+MemoryHigh=150M
+MemoryMax=200M
+OOMScoreAdjust=500
+CPUQuota=50%
+TasksMax=16
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+NoExecPaths=/srv /tmp /var/tmp /dev/shm
+TemporaryFileSystem=/srv/codex:ro
+BindPaths=/srv/codex/datos/fab-home/%i
+InaccessiblePaths=-/mnt -/media -/etc/nginx -/etc/letsencrypt -/etc/credstore -/etc/credstore.encrypted -/etc/fabrica/credenciales -/etc/fabrica/vigilancia.conf -/etc/codex -/var/lib/fabrica -/var/lib/fabrica-sim -/var/lib/codex-sim -/var/lib/codex-pruebas -/var/lib/docker -/var/lib/systemd -/root

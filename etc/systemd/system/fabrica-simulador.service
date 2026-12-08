@@ -1,0 +1,24 @@
+[Unit]
+Description=Fábrica: proveedor simulado para las pruebas del paso B (solo 127.0.0.1:18081)
+
+[Service]
+Type=simple
+User=fabricasim
+Group=fabricasim
+ExecStart=/usr/bin/python3 -I /usr/local/lib/fabrica-sim/simulador.py
+StateDirectory=fabrica-sim
+StateDirectoryMode=0700
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+MemoryMax=100M
+
+[Install]
+WantedBy=multi-user.target

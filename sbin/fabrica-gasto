@@ -1,0 +1,156 @@
+#!/usr/bin/python3 -I
+"""Libreta de gasto de la Fábrica (v1.5, paso B). Solo root.
+
+  fabrica-gasto reservar <id> <importe>    reserva de forma atómica; 0 = concedida
+  fabrica-gasto cerrar <id> <importe_real>  cambia la reserva por el gasto real
+  fabrica-gasto cerrar <id> desconocido     el gasto no se conoce: cuenta la reserva entera
+                                            y BLOQUEA nuevas llamadas hasta 'desbloquear'
+  fabrica-gasto liberar <id>                anula una reserva sin gasto (no llegó a llamar)
+  fabrica-gasto desbloquear                 lo usa el usuario tras revisar el consumo real
+  fabrica-gasto estado                      resumen en JSON
+
+Códigos de salida: 0 bien · 2 uso incorrecto · 3 supera el límite por encargo ·
+4 supera el tope mensual · 5 no se pudo escribir la libreta · 6 libreta bloqueada ·
+7 la reserva no existe / ya existe
+"""
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+
+sys.path.insert(0, "/usr/local/lib/fabrica")
+import perfiles  # noqa: E402
+
+LIBRETA = os.environ.get("FABRICA_LIBRETA", "/var/lib/fabrica/gasto.json")
+CERROJO = LIBRETA + ".lock"
+RE_IMPORTE = re.compile(r"^[0-9]{1,4}(\.[0-9]{1,6})?$")
+
+
+def mes():
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def vacia():
+    return {"mes": mes(), "gastado": 0.0, "reservas": {}, "bloqueado": None, "historico": {}, "aviso_dado": False}
+
+
+def leer():
+    try:
+        with open(LIBRETA, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return vacia()
+    # Si la libreta existe pero no se entiende, NO se empieza de cero: se para todo
+    if not isinstance(d, dict) or not isinstance(d.get("reservas"), dict):
+        raise ValueError("libreta mal formada")
+    if d.get("mes") != mes():
+        # Mes nuevo: el gastado pasa al histórico; las reservas abiertas se mantienen
+        d.setdefault("historico", {})[d.get("mes", "?")] = round(d.get("gastado", 0.0), 6)
+        d["mes"], d["gastado"], d["aviso_dado"] = mes(), 0.0, False
+    return d
+
+
+def escribir(d):
+    tmp = f"{LIBRETA}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, LIBRETA)
+
+
+def fin(codigo, **datos):
+    print(json.dumps(datos, ensure_ascii=False))
+    sys.exit(codigo)
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        fin(2, error="falta la orden")
+    orden = a[0]
+    try:
+        cfg = perfiles.cargar_config()
+    except perfiles.ErrorPerfil as e:
+        fin(5, error=str(e))
+    try:
+        os.makedirs(os.path.dirname(LIBRETA), mode=0o700, exist_ok=True)
+        c = open(CERROJO, "a")
+    except OSError as e:
+        fin(5, error=f"no se puede abrir la libreta: {type(e).__name__}")
+    with c:
+        fcntl.flock(c, fcntl.LOCK_EX)          # todo lo que sigue es atómico entre procesos
+        try:
+            d = leer()
+        except (OSError, ValueError) as e:
+            fin(5, error=f"libreta ilegible: {e}")
+        comprometido = d["gastado"] + sum(d["reservas"].values())
+
+        if orden == "estado":
+            fin(0, mes=d["mes"], gastado=round(d["gastado"], 6), reservado=round(sum(d["reservas"].values()), 6),
+                tope=cfg["tope_mensual"], aviso=cfg["aviso_mensual"], bloqueado=d["bloqueado"],
+                reservas=d["reservas"])
+
+        if orden == "desbloquear":
+            d["bloqueado"] = None
+            try:
+                escribir(d)
+            except OSError as e:
+                fin(5, error=str(e))
+            fin(0, ok="desbloqueada")
+
+        if len(a) < 2 or not perfiles.RE_ID.match(a[1]):
+            fin(2, error="identificador no válido")
+        id_ = a[1]
+
+        if orden == "reservar":
+            if len(a) != 3 or not RE_IMPORTE.match(a[2]):
+                fin(2, error="importe no válido")
+            imp = float(a[2])
+            if d["bloqueado"]:
+                fin(6, error="libreta bloqueada", motivo=d["bloqueado"])
+            if id_ in d["reservas"]:
+                fin(7, error="ya hay una reserva con ese identificador")
+            if imp <= 0 or imp > cfg["max_por_encargo"] + 1e-9:
+                fin(3, error=f"{imp:.4f} $ supera el límite por encargo ({cfg['max_por_encargo']} $)")
+            if comprometido + imp > cfg["tope_mensual"] + 1e-9:
+                fin(4, error=f"no queda margen: comprometido {comprometido:.4f} $ de {cfg['tope_mensual']} $")
+            d["reservas"][id_] = round(imp, 6)
+            try:
+                escribir(d)
+            except OSError as e:
+                fin(5, error=str(e))
+            fin(0, reservado=imp, comprometido=round(comprometido + imp, 6))
+
+        if orden in ("cerrar", "liberar"):
+            if id_ not in d["reservas"]:
+                fin(7, error="no hay reserva con ese identificador")
+            res = d["reservas"].pop(id_)
+            aviso = False
+            if orden == "cerrar":
+                if len(a) != 3:
+                    fin(2, error="falta el importe real")
+                if a[2] == "desconocido":
+                    d["gastado"] += res
+                    d["bloqueado"] = f"{id_}: consumo desconocido ({time.strftime('%Y-%m-%d %H:%M')}); revisar en la consola y desbloquear"
+                elif RE_IMPORTE.match(a[2]):
+                    d["gastado"] += float(a[2])
+                else:
+                    fin(2, error="importe real no válido")
+                if d["gastado"] >= cfg["aviso_mensual"] and not d.get("aviso_dado"):
+                    d["aviso_dado"] = aviso = True
+            try:
+                escribir(d)
+            except OSError as e:
+                fin(5, error=str(e))
+            fin(0, gastado=round(d["gastado"], 6), aviso_mensual=aviso, bloqueado=d["bloqueado"])
+
+        fin(2, error=f"orden desconocida: {orden}")
+
+
+if __name__ == "__main__":
+    main()

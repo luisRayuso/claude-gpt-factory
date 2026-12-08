@@ -1,0 +1,17 @@
+[Unit]
+Description=NAS: carpeta de proyectos para la Fabrica (sshfs por Tailscale)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fabricabot
+Group=fabricabot
+Slice=fabrica.slice
+ExecStart=/usr/bin/sshfs -f -o reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,IdentityFile=/home/fabricabot/.ssh/id_nas,IdentitiesOnly=yes,StrictHostKeyChecking=accept-new,UserKnownHostsFile=/home/fabricabot/.ssh/known_hosts USUARIO_NAS@IP_NAS:/RUTA/PROYECTOS /mnt/nas/proyectos
+ExecStop=/bin/fusermount3 -u /mnt/nas/proyectos
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Fabrica: salida limitada de fabricabot, fabricarc y fabricaia (sin Tailscale ni redes privadas)
+Before=network-pre.target
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/fabrica/fabrica-salida.nft
+ExecStop=/usr/sbin/nft delete table inet fabrica_salida
+[Install]
+WantedBy=multi-user.target

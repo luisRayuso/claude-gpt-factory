@@ -1,0 +1,50 @@
+#!/bin/bash
+# Claude Code de la Fabrica como usuario fabricaia (lo lanza el bot con sudo). 08/12/2026 (pasos E, F, G y H).
+# Paso H: cada arranque con -p empieza sin restos del anterior: se para lo que quede vivo de fabricaia,
+# se vacia su casa (/home/fabricaia/casa) y se copia la plantilla que guarda root (/etc/fabrica-ia/plantilla).
+[ "$(/usr/bin/id -un)" = fabricaia ] || { echo "solo como fabricaia" >&2; exit 2; }
+umask 0007
+BASE=/home/fabricaia
+CASA=$BASE/casa
+PLANTILLA=/etc/fabrica-ia/plantilla
+export HOME=$CASA USER=fabricaia LOGNAME=fabricaia SHELL=/bin/bash TZ=Europe/Madrid LANG=C.UTF-8
+export DISABLE_AUTOUPDATER=1 PATH=/opt/fabrica-venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export ENABLE_CLAUDEAI_MCP_SERVERS=false
+unset CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY BASH_ENV ENV
+falla(){ echo "fabrica-ia-claude: $*" >&2; exit 3; }
+[ -d "$CASA" ] && [ ! -L "$CASA" ] && [ -O "$CASA" ] || falla "falta la casa de trabajo ($CASA)"
+if [ "${1:-}" = "-p" ]; then
+  shift
+  # 1. Parar lo que quede vivo de fabricaia (todo menos este programa)
+  limpio=0
+  for vuelta in 1 2 3 4 5 6 7 8; do
+    quedan=0
+    lista=$(/usr/bin/ps -u fabricaia -o pid= -o stat= 2>/dev/null)
+    while read -r p s; do
+      [ -n "$p" ] || continue
+      [ "$p" = "$$" ] && continue
+      case "$s" in Z*) continue ;; esac
+      kill -KILL "$p" 2>/dev/null && quedan=1
+    done <<< "$lista"
+    [ "$quedan" = 0 ] && { limpio=1; break; }
+    /usr/bin/sleep 0.3
+  done
+  [ "$limpio" = 1 ] || falla "no he podido parar los restos del encargo anterior"
+  # 2. Vaciar la casa y lo temporal
+  /usr/bin/chmod -R u+rwX "$CASA" 2>/dev/null
+  /usr/bin/find "$CASA" -mindepth 1 -delete 2>/dev/null
+  [ -z "$(/usr/bin/find "$CASA" -mindepth 1 -print -quit 2>/dev/null)" ] || falla "no he podido vaciar la casa"
+  if [ -d "$BASE/radar-logs" ] && [ ! -L "$BASE/radar-logs" ]; then
+    /usr/bin/chmod -R u+rwX "$BASE/radar-logs" 2>/dev/null
+    /usr/bin/find "$BASE/radar-logs" -mindepth 1 -delete 2>/dev/null
+  fi
+  /usr/bin/find /tmp /var/tmp /dev/shm -xdev -mindepth 1 -user fabricaia -delete 2>/dev/null
+  # 3. Casa nueva, copiada de la plantilla de root
+  /usr/bin/cp -r --no-preserve=mode,ownership,timestamps "$PLANTILLA/." "$CASA/" || falla "no he podido copiar la plantilla"
+  /usr/bin/cmp -s "$PLANTILLA/.claude/CLAUDE.md" "$CASA/.claude/CLAUDE.md" || falla "la casa nueva no coincide con la plantilla"
+  # Llave limitada (claude setup-token): solo sirve para usar el modelo
+  [ -r "$BASE/.fabrica-llave" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(/usr/bin/head -1 "$BASE/.fabrica-llave")"
+  exec /opt/claude-fabrica/claude -p --strict-mcp-config --mcp-config /etc/fabrica-ia/mcp.json "$@"
+fi
+[ -r "$BASE/.fabrica-llave" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(/usr/bin/head -1 "$BASE/.fabrica-llave")"
+exec /opt/claude-fabrica/claude "$@"
