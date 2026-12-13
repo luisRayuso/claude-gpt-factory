@@ -85,7 +85,7 @@ Bot commands: "hola" (menu), `/estado` (status), `/encargos` (latest jobs), `/ga
 | --- | --- |
 | 🔎 Investigar algo (research) | Asks for the topic and delivers a PDF study with sources. Then you pick the logo |
 | 💡 Tengo una idea (I have an idea) | Mobile app, website, desktop program or "not sure". It tells you if it is viable, what similar things exist, how it would be built, what it would cost and the steps. **Nothing gets built** |
-| 💬 Responder a un post (reply to a post) | Send the screenshots, pick a short or medium reply and get the text ready to paste. **No figure without a link to its official source**; if there is no official figure, it says so. No PDF, no logo |
+| 💬 Responder a un post (reply to a post) | Send the screenshots, pick a short or medium reply and get the text ready to paste. Before writing, it **checks every figure in the post against its official source** (confirmed, does not match, or no official source) and includes 1 or 2 linked figures; if there is no official figure, it says so. If it finishes without checking any source, it retries once and, if there is still no link, warns you. No PDF, no logo |
 | 📁 Preguntar al archivo (ask the archive) | Answers from what was already delivered in past jobs and tells you which file it is in, without opening a new job |
 | 📄 Hacer un documento (make a document) | Document, client form, simple spreadsheet or presentation. Then you pick the logo |
 

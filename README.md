@@ -85,7 +85,7 @@ Webs y vídeos no se hacen aquí: el bot lo dice y no hace nada.
 | --- | --- |
 | 🔎 Investigar algo | Te pregunta el tema y sale un estudio en PDF con fuentes. Luego eliges el logo |
 | 💡 Tengo una idea | App de móvil, web, programa de PC o Mac, o «no lo sé». Te dice si es viable, qué hay parecido, cómo se haría, cuánto costaría y los pasos. **No se construye nada** |
-| 💬 Responder a un post | Le mandas las capturas, eliges respuesta corta o media y te devuelve el texto listo para pegar. **Ninguna cifra sin el enlace a su fuente oficial**; si no hay dato oficial, lo dice. Sin PDF ni logo |
+| 💬 Responder a un post | Le mandas las capturas, eliges respuesta corta o media y te devuelve el texto listo para pegar. Antes de escribir **contrasta cada cifra del post con su fuente oficial** (comprobada, no coincide o sin fuente oficial) y mete 1 o 2 datos con su enlace; si no hay dato oficial, lo dice. Si acaba sin consultar fuentes, lo repite una vez y, si aun así no hay enlace, te avisa. Sin PDF ni logo |
 | 📁 Preguntar al archivo | Contesta con lo que ya se entregó en encargos anteriores y te dice en qué fichero está, sin abrir un encargo nuevo |
 | 📄 Hacer un documento | Documento, formulario para un cliente, Excel sencillo o presentación. Luego eliges el logo |
 
