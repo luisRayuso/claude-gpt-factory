@@ -27,7 +27,10 @@ CAMPOS = {
 OPCIONALES = {"proxy": str, "simulador": bool, "nota": str,
               # Buscador web del proveedor (06/12/2026). La búsqueda la hace el proveedor en sus
               # servidores: el trabajador sigue hablando SOLO con su destino, por el proxy.
-              "busquedas_max": int, "precio_busqueda": (int, float), "tokens_por_busqueda": int}
+              "busquedas_max": int, "precio_busqueda": (int, float), "tokens_por_busqueda": int,
+              # 13/12/2026 revision de codigo: esfuerzo de razonamiento de GPT (menos = mas rapido y barato)
+              "razonamiento": str}
+RAZONAMIENTOS = {"low", "medium", "high"}
 
 
 class ErrorPerfil(Exception):
@@ -98,6 +101,8 @@ def perfil_valido(nombre, cfg, clase=None):
                 raise ErrorPerfil(f"perfil '{nombre}': con buscador hace falta precio_busqueda (0-1 $)")
             if tb is None or isinstance(tb, bool) or not 1 <= tb <= 100_000:
                 raise ErrorPerfil(f"perfil '{nombre}': con buscador hace falta tokens_por_busqueda (1-100000)")
+    if "razonamiento" in p and p["razonamiento"] not in RAZONAMIENTOS:
+        raise ErrorPerfil(f"perfil '{nombre}': razonamiento no valido (low, medium o high)")
     if not p["clases"] or any(c not in CLASES for c in p["clases"]):
         raise ErrorPerfil(f"perfil '{nombre}': clases no válidas")
     if CLASES_QUE_NUNCA_SALEN & set(p["clases"]):

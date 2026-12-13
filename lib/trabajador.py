@@ -117,6 +117,8 @@ def main():
         "max_output_tokens": perfil["max_salida_tokens"],
         "store": False,
     }
+    if perfil.get("razonamiento"):
+        cuerpo["reasoning"] = {"effort": perfil["razonamiento"]}   # 13/12/2026: revision de codigo rapida
     if busquedas_max > 0:
         cuerpo["tools"] = [{"type": "web_search"}]
         cuerpo["max_tool_calls"] = busquedas_max

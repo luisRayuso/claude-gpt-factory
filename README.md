@@ -59,6 +59,7 @@ dice cuánto ha costado.
 | Formulario para un cliente | DOCX y PDF, casi todo de marcar | 5 a 10 min |
 | Hoja Excel sencilla | XLSX con fórmulas reales, recalculado y revisado | 5 a 15 min |
 | Programación | Una propuesta y el código en texto. **No se construye ni se ejecuta en el servidor** | 10 a 25 min |
+| Respuesta a un post | El texto listo para pegar, con cada dato enlazado a su fuente oficial | 2 a 5 min |
 
 Webs y vídeos no se hacen aquí: el bot lo dice y no hace nada.
 
@@ -66,15 +67,55 @@ Webs y vídeos no se hacen aquí: el bot lo dice y no hace nada.
 
 | Paso | Quién | Qué |
 | --- | --- | --- |
-| 1 | Tú | Dictas el encargo por Telegram (texto o voz) |
-| 2 | El bot | Te dice lo que ha entendido, el tipo de encargo y el tiempo. Le contestas con el logo que quieres, o NO |
+| 1 | Tú | Dices «hola» y eliges en el menú, o dictas el encargo por Telegram (texto o voz) |
+| 2 | El bot | Te dice lo que ha entendido, el tipo de encargo y el tiempo. Eliges el logo con un botón («Sin logo» si no lleva), o cancelas |
 | 3 | Claude Code | Trabaja en una carpeta nueva y escribe `AVANCE.md`, una línea por paso. El bot te la manda al móvil |
 | 4 | Claude Code | Si GPT aporta, deja la pregunta con el coste. El bot te la pasa |
 | 5 | Tú | SÍ o NO. Con SÍ, el bot deja un permiso que solo él puede escribir |
 | 6 | Claude Code y GPT | GPT analiza el expediente (sin datos personales) y hay **una vuelta de crítica cruzada** |
 | 7 | El bot | Te manda el entregable y el coste, y guarda una copia en tu carpeta de red |
 
-Órdenes del bot: `/estado` (cómo va), `/gasto` (lo gastado este mes), `/parar` y `/ayuda`.
+Órdenes del bot: «hola» (menú), `/estado` (cómo va), `/encargos` (los últimos), `/gasto` (lo gastado este mes), `/parar` y `/ayuda`.
+
+## Novedades (diciembre de 2026)
+
+**Un menú al decir «hola».** Le escribes «hola» al bot y te saca botones:
+
+| Botón | Qué hace |
+| --- | --- |
+| 🔎 Investigar algo | Te pregunta el tema y sale un estudio en PDF con fuentes. Luego eliges el logo |
+| 💡 Tengo una idea | App de móvil, web, programa de PC o Mac, o «no lo sé». Te dice si es viable, qué hay parecido, cómo se haría, cuánto costaría y los pasos. **No se construye nada** |
+| 💬 Responder a un post | Le mandas las capturas, eliges respuesta corta o media y te devuelve el texto listo para pegar. **Ninguna cifra sin el enlace a su fuente oficial**; si no hay dato oficial, lo dice. Sin PDF ni logo |
+| 📁 Preguntar al archivo | Contesta con lo que ya se entregó en encargos anteriores y te dice en qué fichero está, sin abrir un encargo nuevo |
+| 📄 Hacer un documento | Documento, formulario para un cliente, Excel sencillo o presentación. Luego eliges el logo |
+
+Si prefieres, sigues pudiendo contarle el encargo directamente, sin menú.
+
+**Lee tus capturas y fotos.** Si le dices «te mando dos capturas», las espera antes de nada. Las lee un Claude que
+**solo puede leer** (sin red ni otras herramientas), saca la pregunta clave y te propone el encargo. No empieza sin tu sí.
+
+**Logo con botones.** Los logos salen de `config.json` como botones, y siempre hay **«Sin logo»** y **«Cancelar»**.
+
+**Preguntar al archivo.** Si guardas los encargos en una carpeta con un `INDICE.md` (una línea por encargo), el bot
+busca ahí cuando preguntas por algo ya entregado. `/encargos` lista los últimos.
+
+## Revisión de código
+
+La Fábrica también sirve de **revisor de código** para tus otros proyectos de Claude. Por defecto revisa un Claude
+distinto del que escribió el código; cuando el cambio es delicado, puedes pedir además una segunda opinión de **GPT**
+a través de la Fábrica, **siempre con tu sí y con el coste delante**.
+
+Cómo funciona la parte de GPT ([`lib/revision.py`](lib/revision.py) y [`sbin/fabrica-lanzar`](sbin/fabrica-lanzar)):
+
+| Paso | Qué pasa |
+| --- | --- |
+| 1 | El proyecto manda un texto que empieza por `REVISION DE CODIGO`, con lo que se pidió y el diff |
+| 2 | **Filtro sin IA, antes de gastar nada**: claves (OpenAI, GitHub, AWS, Stripe, Slack, Telegram, Google, claves privadas, JWT), contraseñas con valor, correos, teléfonos, DNI y NIE con su letra, IBAN, tarjetas que pasan la comprobación de los bancos y ficheros de datos (`.env`, CSV, Excel, registros). Si encuentra algo, **no se manda nada, no cuesta nada** y dice el tipo y la línea, nunca el valor |
+| 3 | Pone delante un encargo fijo de revisor exigente y un **formato fijo de informe**: veredicto, fallos R-01… por gravedad con fichero y línea, seguridad, requisitos, lo no comprobable y recomendación |
+| 4 | Lanza con un perfil propio: **sin buscador web y con razonamiento bajo**, para que sea rápido y barato. Los topes de siempre (por encargo y al mes) siguen mandando |
+| 5 | **No bloquea**: devuelve un número al momento; el proyecto sigue trabajando y recoge el informe al final con `fabrica-lanzar ver <id>` |
+
+GPT lee el código, no lo ejecuta. Quien comprueba cada fallo y corrige es el Claude del proyecto.
 
 ## Instalar
 
@@ -110,7 +151,7 @@ Estos pasos describen la instalación que funciona hoy; **no se han repetido en 
 | `fabricapdf` | Chromium sin JavaScript, para pasar el informe a PDF ([`lib/html2pdf`](lib/html2pdf)) | Nada: sin claves, sin red, sin casa |
 | `fabrica` | El trabajador de GPT ([`lib/trabajador.py`](lib/trabajador.py)), una unidad de systemd por intento | Solo el proxy local |
 | `fabricaproxy` | Squid: el único camino de GPT hacia fuera | Solo la API de OpenAI por HTTPS |
-| root | `fabrica-lanzar`, `fabrica-preparar`, `fabrica-limpiar`, `fabrica-gasto`, `apify-consultar` | Guarda las claves de OpenAI y Apify; nadie más las ve |
+| root | `fabrica-lanzar` (con el filtro de [`lib/revision.py`](lib/revision.py)), `fabrica-preparar`, `fabrica-limpiar`, `fabrica-gasto`, `apify-consultar` | Guarda las claves de OpenAI y Apify; nadie más las ve |
 
 ## GPT con freno de mano
 

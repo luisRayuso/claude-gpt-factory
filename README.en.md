@@ -59,6 +59,7 @@ what it cost.
 | Form for a client | DOCX and PDF, mostly tick boxes | 5 to 10 min |
 | Simple spreadsheet | XLSX with real formulas, recalculated and checked | 5 to 15 min |
 | Programming | A proposal and the code as text. **Nothing is built or run on the server** | 10 to 25 min |
+| Reply to a post | Text ready to paste, with every figure linked to its official source | 2 to 5 min |
 
 Websites and videos are not made here: the bot says so and does nothing.
 
@@ -66,15 +67,56 @@ Websites and videos are not made here: the bot says so and does nothing.
 
 | Step | Who | What |
 | --- | --- | --- |
-| 1 | You | Dictate the job on Telegram (text or voice) |
-| 2 | The bot | Tells you what it understood, the kind of job and the time. You answer with the logo you want, or NO |
+| 1 | You | Say "hola" and pick from the menu, or dictate the job on Telegram (text or voice) |
+| 2 | The bot | Tells you what it understood, the kind of job and the time. You pick the logo with a button ("Sin logo" for none), or cancel |
 | 3 | Claude Code | Works in a new folder and writes `AVANCE.md`, one line per step. The bot sends it to your phone |
 | 4 | Claude Code | If GPT would help, it leaves the question with the cost. The bot passes it on |
 | 5 | You | YES or NO. With YES, the bot leaves a permit that only the bot can write |
 | 6 | Claude Code and GPT | GPT analyses the brief (no personal data) and there is **one round of cross-review** |
 | 7 | The bot | Sends you the result and the cost, and keeps a copy in your network folder |
 
-Bot commands: `/estado` (status), `/gasto` (spent this month), `/parar` (stop) and `/ayuda` (help).
+Bot commands: "hola" (menu), `/estado` (status), `/encargos` (latest jobs), `/gasto` (spent this month), `/parar` (stop) and `/ayuda` (help).
+
+## What's new (December 2026)
+
+**A menu when you say "hola".** Write "hola" to the bot and it shows buttons:
+
+| Button | What it does |
+| --- | --- |
+| 🔎 Investigar algo (research) | Asks for the topic and delivers a PDF study with sources. Then you pick the logo |
+| 💡 Tengo una idea (I have an idea) | Mobile app, website, desktop program or "not sure". It tells you if it is viable, what similar things exist, how it would be built, what it would cost and the steps. **Nothing gets built** |
+| 💬 Responder a un post (reply to a post) | Send the screenshots, pick a short or medium reply and get the text ready to paste. **No figure without a link to its official source**; if there is no official figure, it says so. No PDF, no logo |
+| 📁 Preguntar al archivo (ask the archive) | Answers from what was already delivered in past jobs and tells you which file it is in, without opening a new job |
+| 📄 Hacer un documento (make a document) | Document, client form, simple spreadsheet or presentation. Then you pick the logo |
+
+You can still just describe the job directly, without the menu.
+
+**It reads your screenshots and photos.** If you say "I'll send you two screenshots", it waits for them first. They are
+read by a Claude that **can only read** (no network, no other tools), which pulls out the key question and proposes the
+job. Nothing starts without your yes.
+
+**Logo buttons.** Logos come from `config.json` as buttons, and there is always **"Sin logo"** (no logo) and **"Cancelar"** (cancel).
+
+**Ask the archive.** If you keep past jobs in a folder with an `INDICE.md` (one line per job), the bot searches there
+when you ask about something already delivered. `/encargos` lists the latest ones.
+
+## Code review
+
+The Factory also works as a **code reviewer** for your other Claude projects. By default a different Claude from the one
+that wrote the code does the review; when the change is sensitive, you can also ask **GPT** for a second opinion through
+the Factory, **always with your yes and the cost up front**.
+
+How the GPT part works ([`lib/revision.py`](lib/revision.py) and [`sbin/fabrica-lanzar`](sbin/fabrica-lanzar)):
+
+| Step | What happens |
+| --- | --- |
+| 1 | The project sends a text that starts with `REVISION DE CODIGO`, with what was asked for and the diff |
+| 2 | **Filter with no AI, before anything is spent**: keys (OpenAI, GitHub, AWS, Stripe, Slack, Telegram, Google, private keys, JWT), passwords with a value, emails, phone numbers, Spanish ID numbers with a valid letter, IBANs, card numbers that pass the bank check, and data files (`.env`, CSV, Excel, logs). If it finds anything, **nothing is sent, nothing is spent**, and it reports the type and the line, never the value |
+| 3 | Adds a fixed "demanding reviewer" brief and a **fixed report format**: verdict, findings R-01… by severity with file and line, security, requirements, what could not be checked, and a recommendation |
+| 4 | Runs with its own profile: **no web search and low reasoning effort**, so it is fast and cheap. The usual spending caps (per job and per month) still apply |
+| 5 | **Non-blocking**: it returns an id straight away; the project keeps working and collects the report at the end with `fabrica-lanzar ver <id>` |
+
+GPT reads the code; it does not run it. The project's Claude checks each finding and makes the fixes.
 
 ## Install
 
@@ -110,7 +152,7 @@ These steps describe the installation that runs today; **they have not been repe
 | `fabricapdf` | Chromium without JavaScript, to turn the report into a PDF ([`lib/html2pdf`](lib/html2pdf)) | Nothing: no keys, no network, no home |
 | `fabrica` | The GPT worker ([`lib/trabajador.py`](lib/trabajador.py)), one systemd unit per attempt | Only the local proxy |
 | `fabricaproxy` | Squid: GPT's only way out | Only the OpenAI API over HTTPS |
-| root | `fabrica-lanzar`, `fabrica-preparar`, `fabrica-limpiar`, `fabrica-gasto`, `apify-consultar` | Holds the OpenAI and Apify keys; nobody else sees them |
+| root | `fabrica-lanzar` (with the filter in [`lib/revision.py`](lib/revision.py)), `fabrica-preparar`, `fabrica-limpiar`, `fabrica-gasto`, `apify-consultar` | Holds the OpenAI and Apify keys; nobody else sees them |
 
 ## GPT with the handbrake on
 

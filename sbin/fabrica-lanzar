@@ -11,6 +11,11 @@
         (fabrica-limpiar) una sola vez y devuelve el resultado.
 
 Solo admite los perfiles y clases de las listas de abajo. Todo lo demas se rechaza.
+
+13/12/2026, revision de codigo: si el expediente empieza por la linea «REVISION DE CODIGO», antes de nada
+pasa el filtro sin IA de revision.py (claves y datos personales o de clientes). Si encuentra algo, devuelve
+{"estado": "bloqueado", "hallazgos": [{"tipo", "linea"}]} sin lanzar nada (0 $). Si no, lanza con el perfil
+openai-revision (sin buscador) y el encargo fijo de revisor delante. Al recogerla con «ver», la archiva.
 """
 import fcntl
 import json
@@ -24,6 +29,7 @@ import time
 
 sys.path.insert(0, "/usr/local/lib/fabrica")
 import perfiles  # noqa: E402
+import revision  # noqa: E402  (13/12/2026: modo revision de codigo)
 
 DATOS = "/srv/codex/datos"
 PERFILES_PERMITIDOS = {"openai-sol", "openai-sol-web"}
@@ -36,6 +42,10 @@ PERMISOS_IA = "/srv/fabrica-permisos"
 LIBRO_IA = "/var/lib/fabrica/encargos-gpt.json"
 TOPE_ENCARGO_IA = 1.50   # 1,50 $ por encargo
 MAX_LLAMADAS_IA = 3
+# 13/12/2026 revision de codigo
+REVISIONES = "/var/lib/fabrica/revisiones"          # root 700: <id>.json (datos) y <id>.md (material)
+ARCHIVAR = "/usr/local/bin/archivar-encargo"
+USUARIO_ARCHIVO = "fabricarc"
 
 
 def salir(d, codigo=0):
@@ -149,8 +159,94 @@ def autorizar_ia(ruta, id_):
     return queda
 
 
+def preparar_revision(exp):
+    """Filtro y encargo fijo. Devuelve (expediente_final, info) o sale con el bloqueo (sin gastar)."""
+    try:
+        final, info = revision.preparar(exp)
+    except revision.Bloqueo as b:
+        revision.registrar(accion="bloqueada", motivo=b.motivo[:80], tipos=sorted({h["tipo"] for h in b.hallazgos}),
+                           n=len(b.hallazgos), bytes=len(exp))
+        donde = "; ".join(f"linea {h['linea']}: {h['tipo']}" for h in b.hallazgos[:15])
+        salir({"estado": "bloqueado", "error": b.motivo + (f" Encontrado: {donde}." if donde else ""),
+               "hallazgos": b.hallazgos, "coste": 0}, 2)
+    if len(final) > perfiles.MAX_BYTES_EXPEDIENTE:
+        salir({"estado": "bloqueado", "error": "la revision es demasiado grande: partela en trozos", "coste": 0}, 2)
+    return final, info
+
+
+def guardar_revision(id_, exp_original, info):
+    os.makedirs(REVISIONES, mode=0o700, exist_ok=True)
+    for nombre, datos in ((f"{id_}.md", exp_original),
+                          (f"{id_}.json", json.dumps({**info, "inicio": time.time()}).encode())):
+        fd = os.open(f"{REVISIONES}/{nombre}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(datos)
+
+
+def cerrar_revision(id_, d):
+    """Si el encargo era una revision: anade datos al resultado y la archiva una sola vez. Nunca falla."""
+    ruta = f"{REVISIONES}/{id_}.json"
+    if not os.path.exists(ruta):
+        return d
+    d = dict(d)
+    try:
+        with open(f"{REVISIONES}/.cerrojo", "w") as c:
+            fcntl.flock(c, fcntl.LOCK_EX)          # dos «ver» a la vez: solo uno archiva
+            with open(ruta, encoding="utf-8") as f:
+                info = json.load(f)
+            d["revision"] = True
+            d["proyecto"] = info.get("proyecto")
+            d["segundos_totales"] = info["fin"] if info.get("fin") else int(time.time() - info.get("inicio", time.time()))
+            if info.get("archivada") or d.get("estado") not in ("hecho", "fallido", "bloqueado", "cupo_agotado"):
+                return d
+            info["fin"] = d["segundos_totales"]
+            info["archivada"] = True
+            tmp = f"{ruta}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(info, f)
+            os.replace(tmp, ruta)
+    except (OSError, ValueError, KeyError):
+        return d
+    revision.registrar(accion="terminada", id=id_, estado=d.get("estado"), coste=d.get("coste_real"),
+                       segundos=d["segundos_totales"], proyecto=info.get("proyecto"))
+    if d.get("estado") != "hecho":
+        return d
+    try:
+        u = pwd.getpwnam(USUARIO_ARCHIVO)
+        carpeta = subprocess.run(["runuser", "-u", USUARIO_ARCHIVO, "--", "mktemp", "-d", "/tmp/revision-XXXXXXXX"],
+                                 capture_output=True, text=True, timeout=30).stdout.strip()
+        if not carpeta.startswith("/tmp/revision-") or os.lstat(carpeta).st_uid != u.pw_uid:
+            return d
+        tema = f"revision-codigo-{info.get('proyecto') or 'sin-proyecto'}"
+        with open(f"{REVISIONES}/{id_}.md", "rb") as f:
+            material = f.read()
+        coste = d.get("coste_real")
+        informe = (f"Proyecto: {info.get('proyecto')} · Revision {id_} · modelo {d.get('modelo')} · "
+                   f"coste real {coste} $ · {d['segundos_totales']} s\n\n" + (d.get("texto") or "")).encode("utf-8")
+        for nombre, datos in (("pedido.md", material), (f"{tema}.md", informe)):
+            subprocess.run(["runuser", "-u", USUARIO_ARCHIVO, "--", "/usr/bin/tee", f"{carpeta}/{nombre}"],
+                           input=datos, capture_output=True, timeout=30)
+        coste_txt = f"{float(coste):.2f} $".replace(".", ",") if isinstance(coste, (int, float)) else "sin dato"
+        subprocess.run(["runuser", "-u", USUARIO_ARCHIVO, "--", ARCHIVAR, "nuevo", "--tema", tema,
+                        "--pedido", f"{carpeta}/pedido.md", "--entregable", f"{carpeta}/{tema}.md",
+                        "--gpt", coste_txt, "--que", f"Revision de codigo con GPT ({info.get('proyecto')})"],
+                       capture_output=True, timeout=120)
+        subprocess.run(["runuser", "-u", USUARIO_ARCHIVO, "--", "rm", "-rf", "--", carpeta],
+                       capture_output=True, timeout=30)
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        pass
+    return d
+
+
 def nuevo(perfil, clase, exp, ruta_ia=None):
-    if perfil not in PERFILES_PERMITIDOS:
+    info_rev = None
+    if revision.es_revision(exp):
+        original = exp
+        exp, info_rev = preparar_revision(exp)
+        perfil = revision.PERFIL          # sin buscador y con razonamiento bajo, lo pida quien lo pida
+    elif perfil == revision.PERFIL:
+        salir({"error": "el perfil de revision solo se usa con la cabecera REVISION DE CODIGO"}, 2)
+    if perfil not in PERFILES_PERMITIDOS and info_rev is None:
         salir({"error": f"perfil no permitido: {perfil}"}, 2)
     if clase not in CLASES_PERMITIDAS:
         salir({"error": f"clase no permitida: {clase}"}, 2)
@@ -177,8 +273,15 @@ def nuevo(perfil, clase, exp, ruta_ia=None):
         fd = os.open(f"{tr}/{nombre}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(contenido)
+    if info_rev is not None:
+        guardar_revision(id_, original, info_rev)
+        revision.registrar(accion="lanzada", id=id_, proyecto=info_rev["proyecto"], lineas=info_rev["lineas"],
+                           bytes=info_rev["bytes"])
     subprocess.run(["systemctl", "start", f"fabrica-tarea@{id_}.service"],
                    capture_output=True, text=True, timeout=120)
+    if info_rev is not None:
+        salir({"id": id_, "revision": True, "perfil": perfil,
+               "aviso": "Revision lanzada. Sigue trabajando y recogela al final con ver/fabrica_resultado (1-5 min)."})
     salir({"id": id_})
 
 
@@ -207,7 +310,7 @@ def ver(id_, espera=0):
                     d = json.load(f)
             except (OSError, ValueError):
                 salir({"id": id_, "estado": "fallido", "motivo": "no se pudo leer el resultado"})
-        salir(d)
+        salir(cerrar_revision(id_, d))
 
 
 def main():
