@@ -238,6 +238,7 @@ something has changed or is described wrongly, open an issue and we will fix it.
 - A Linux server with **systemd**, **nftables**, **Squid**, **Chromium**, **LibreOffice**, **poppler-utils** and **Python 3**
   with `python-pptx`, `python-docx`, `openpyxl`, `reportlab`, `pillow` and `matplotlib`.
 - **Claude Code** installed for the `fabricaia` user ([official guide](https://code.claude.com/docs/en/setup)).
+- Claude Code **2.1.354 or later** (the models are Claude Opus 5.6, Sonnet 5.6 and Haiku 5.5; change them at the top of [`bot/bot.py`](bot/bot.py)).
 - A **Telegram bot** of your own.
 - Optional: an **OpenAI API** key for the second opinion, an **Apify** token for social media and maps,
   and a transcription API for voice messages.
